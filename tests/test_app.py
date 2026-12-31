@@ -4,7 +4,7 @@ import subprocess
 import sys
 
 import pytest
-from conftest import Discord, make_log
+from conftest import Discord, make_guild, make_log
 
 import app as app_module
 
@@ -57,6 +57,11 @@ def test_cancelled_login(client):
     assert "Try again" in response.text
 
 
+def test_user_without_avatar_or_display_name(client, login):
+    assert login(Discord({1: (0, ["50"])}, avatar=None, global_name=None)).status_code == 307
+    assert "embed/avatars/" in client.get("/").text
+
+
 def test_headers(client):
     response = client.get("/logs/log1")
     assert "secure" in response.headers["set-cookie"].lower()
@@ -69,7 +74,36 @@ def test_headers(client):
     assert all(url in csp for url in scripts)
 
 
+# Access
+
+
+def granted(db, login, discord):
+    login(discord)
+    return db.users.docs[0]["guilds"] if db.users.docs else []
+
+
+def test_whitelisted_user(db, login):
+    db.config.docs = [{"bot_id": 9, "oauth_whitelist": [77]}]
+    assert granted(db, login, Discord({1: (0, [])})) == [1]
+
+
 # Pages
+
+
+def test_guild_missing_from_cache(client, db, login):
+    login(MODERATOR)
+    db.cache.docs = []
+    assert "Unknown guild" in client.get("/").text
+    assert "Unknown guild" in client.get("/logs/log1").text
+
+
+def test_guild_without_icon(client, db, login):
+    db.cache.docs = [make_guild(1, icon=None)]
+    login(MODERATOR)
+    for path in ("/", "/logs/log1"):
+        page = client.get(path)
+        assert page.status_code == 200
+        assert "/icons/" not in page.text
 
 
 def test_messages_are_escaped(client, db, login):
@@ -79,3 +113,10 @@ def test_messages_are_escaped(client, db, login):
     page = client.get("/logs/log1").text
     assert "<img src=x" not in page
     assert page.count("&lt;img src=x") == 2
+
+
+def test_open_log_without_closer(client, db, login):
+    db.logs.docs = [make_log("log1", 1, open=True, closed_at=None, closer=None)]
+    login(MODERATOR)
+    assert client.get("/").status_code == 200
+    assert client.get("/logs/log1").status_code == 200

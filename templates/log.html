@@ -16,7 +16,7 @@
 
                 {{ entry.created_at.strftime('%Y/%m/%d %H:%M') }}
             </span>
-            <span><img class="rounded-circle mr-2" src={{entry.guild.icon_url}}?size=24>{{ entry.guild.name }}</span>
+            <span>{% if entry.guild and entry.guild.icon_url %}<img class="rounded-circle mr-2" src="{{ entry.guild.icon_url }}?size=24">{% endif %}{{ entry.guild.name if entry.guild else "Unknown guild" }}</span>
         </div>
     </div>
 

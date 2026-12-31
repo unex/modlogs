@@ -111,15 +111,22 @@ async def no_user_exception_handler(request: Request, exc: Exception):
     return RedirectResponse(request.url_for("login"))
 
 
+async def get_cached_guilds(guild_ids) -> dict:
+    return {
+        doc["id"]: CacheGuild(**doc)
+        async for doc in cache.find({"id": {"$in": list(guild_ids)}})
+    }
+
+
 @app.get("/")
 async def root(request: Request, user=Depends(auth)):
-    cached = { doc["id"] : CacheGuild(**doc) async for doc in cache.find({"id": {"$in": list(map(int, user.guilds))}}) }
+    cached = await get_cached_guilds(user.guilds)
     doc = (
         await logs.find({"guild_id": {"$in": list(map(str, user.guilds))}})
         .sort([("created_at", -1)])
         .to_list(100)
     )
-    entries = [LogEntry(**{**x, "guild": cached[int(x["guild_id"])]}) for x in doc]
+    entries = [LogEntry(**{**x, "guild": cached.get(int(x["guild_id"]))}) for x in doc]
     return templates.TemplateResponse(
         request, "home.html", {"user": user, "entries": entries}
     )
@@ -127,7 +134,7 @@ async def root(request: Request, user=Depends(auth)):
 
 async def get_authorized_guilds(discord):
     guilds = [ Guild.model_validate(obj) for obj in await discord.request("GET", "users/@me/guilds") ]
-    cached = { doc["id"] : CacheGuild(**doc) async for doc in cache.find({"id": {"$in": [g.id for g in guilds]}}) }
+    cached = await get_cached_guilds(g.id for g in guilds)
 
     if not cached:
         return
@@ -157,11 +164,7 @@ async def get_authorized_guilds(discord):
             if not c.bot_id in cached[g.id].bot_ids:
                 continue
 
-            if user_check & set(c.oauth_whitelist) \
-                    or user_check & set(map(int, c.level_permissions.get("OWNER", []))) \
-                    or user_check & set(map(int, c.level_permissions.get("MODERATOR", []))) \
-                    or g.permissions & 32: # manage guild
-
+            if user_check & c.allowed_ids or g.permissions & 32: # manage guild
                 allowed_bots.add(c.bot_id)
 
     allowed_guilds = set()
@@ -258,9 +261,9 @@ async def logout(request: Request):
 
 @app.get("/logs/{key}")
 async def log_page(request: Request, key: str, user=Depends(auth)):
-    cached = { doc["id"] : CacheGuild(**doc) async for doc in cache.find({"id": {"$in": list(map(int, user.guilds))}}) }
+    cached = await get_cached_guilds(user.guilds)
     doc = await logs.find_one({"key": key})
-    entry = LogEntry(**{**doc, "guild": cached[int(doc["guild_id"])]})
+    entry = LogEntry(**{**doc, "guild": cached.get(int(doc["guild_id"]))})
 
     if entry.guild_id not in user.guilds:
         raise HTTPException(

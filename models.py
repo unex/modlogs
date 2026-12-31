@@ -74,9 +74,9 @@ class Message(BaseModel):
 class DiscordUser(BaseModel):
     id: int
     username: str
-    avatar: str
+    avatar: Optional[str] = None
     discriminator: str
-    global_name: str
+    global_name: Optional[str] = None
 
     @property
     def fullname(self) -> str:
@@ -107,26 +107,43 @@ class User(DiscordUser):
 
     @property
     def avatar_url(self):
+        if not self.avatar:
+            return f"https://cdn.discordapp.com/embed/avatars/{(self.id >> 22) % 6}.png"
+
         return f"https://cdn.discordapp.com/avatars/{self.id}/{self.avatar}.png"
 
 
 class Config(BaseModel):
     bot_id: int
     main_category_id: Optional[int] = None
-    oauth_whitelist: Optional[List[int]] = []
-    level_permissions: Optional[Dict[str, List[Any]]] = []
+    oauth_whitelist: Optional[List[int]] = None
+    level_permissions: Optional[Dict[str, Optional[List[Any]]]] = None
+
+    @property
+    def allowed_ids(self) -> set:
+        """User and role IDs that may read the logs of this bot."""
+        levels = self.level_permissions or {}
+        allowed = set(self.oauth_whitelist or [])
+
+        for level in ("OWNER", "MODERATOR"):
+            allowed.update(map(int, levels.get(level) or []))
+
+        return allowed
 
 
 class CacheGuild(BaseModel):
     id: int
     name: str
-    icon: str
+    icon: Optional[str] = None
     channels: List[int]
     roles: List[int]
     bot_ids: List[int]
 
     @property
     def icon_url(self):
+        if not self.icon:
+            return None
+
         return f"https://cdn.discordapp.com/icons/{self.id}/{self.icon}.jpg"
 
 
