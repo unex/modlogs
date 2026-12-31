@@ -3,7 +3,10 @@ import re
 import subprocess
 import sys
 
+import pytest
 from conftest import Discord, make_log
+
+import app as app_module
 
 MODERATOR = Discord({1: (0, ["50"])})
 
@@ -31,6 +34,27 @@ def test_login_returns_to_requested_page(client, login):
     response = client.get("/logs/log1")
     assert response.headers["location"].endswith("/login")
     assert login(MODERATOR).headers["location"] == "/logs/log1"
+
+
+@pytest.mark.parametrize("params", [{}, {"state": ""}, {"state": "wrong"}, {"state": "é"}])
+@pytest.mark.parametrize("started", [True, False])
+def test_bad_state_is_rejected(client, monkeypatch, params, started):
+    monkeypatch.setattr(app_module, "make_discord_session", lambda: MODERATOR)
+    if started:
+        client.get("/login")
+    assert client.get("/login", params={"code": "x", **params}).status_code == 400
+
+
+def test_state_works_once(client, login):
+    login(MODERATOR)
+    params = {"code": "x", "state": MODERATOR.params["state"]}
+    assert client.get("/login", params=params).status_code == 400
+
+
+def test_cancelled_login(client):
+    response = client.get("/login?error=access_denied&state=x")
+    assert response.status_code == 401
+    assert "Try again" in response.text
 
 
 def test_headers(client):

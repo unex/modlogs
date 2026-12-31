@@ -1,6 +1,6 @@
 import os
 import traceback
-from secrets import token_urlsafe
+from secrets import compare_digest, token_urlsafe
 from urllib.parse import urljoin
 from contextlib import asynccontextmanager
 
@@ -94,8 +94,8 @@ class RequiresAuth(HTTPException):
 
 
 async def auth(request: Request):
-    if "goto" in request.session:
-        del request.session["goto"]
+    request.session.pop("goto", None)
+
     if "user" in request.session:
         if user := await users.find_one(
             {"_id": ObjectId(SERIALIZER.loads(request.session["user"]))}
@@ -107,7 +107,7 @@ async def auth(request: Request):
 
 @app.exception_handler(RequiresAuth)
 async def no_user_exception_handler(request: Request, exc: Exception):
-    request.session["goto"] = SERIALIZER.dumps(request.url.path)
+    request.session["goto"] = SERIALIZER.dumps(request.scope["path"])
     return RedirectResponse(request.url_for("login"))
 
 
@@ -180,30 +180,39 @@ async def get_authorized_guilds(discord):
     return doc
 
 
+def login_failed(request: Request, message: str, status_code: int):
+    return templates.TemplateResponse(
+        request,
+        "page.html",
+        {"content": message, "retry": True},
+        status_code=status_code,
+    )
+
+
 @app.get("/login")
 async def login(
     request: Request, code: str = None, state: str = None, error: str = None
 ):
+    if error:
+        return login_failed(
+            request, "Discord login was cancelled or failed.", status.HTTP_401_UNAUTHORIZED
+        )
+
     if not code:
         state = token_urlsafe()
         auth_url = make_discord_session().get_authorize_url(
             scope="identify guilds guilds.members.read",
-            redirect_uri=urljoin(LOG_URL, request.url.path),
+            redirect_uri=urljoin(LOG_URL, request.scope["path"]),
             state=state,
         )
         request.session["oauth2_state"] = state
         return RedirectResponse(auth_url)
 
-    if error:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=f"There was an error authenticating with discord: {error}",
-        )
-
-    # Verify state
-    if request.session.get("oauth2_state") != state:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail=f"State mismatch"
+    # Verify state, it can only be used once
+    expected = request.session.pop("oauth2_state", None)
+    if not expected or not state or not compare_digest(expected.encode(), state.encode()):
+        return login_failed(
+            request, "This login link has expired.", status.HTTP_400_BAD_REQUEST
         )
 
     # Fetch token
@@ -211,7 +220,7 @@ async def login(
 
     try:
         await discord.get_access_token(
-            code, redirect_uri=urljoin(LOG_URL, request.url.path)
+            code, redirect_uri=urljoin(LOG_URL, request.scope["path"])
         )
 
     except Exception as e:
@@ -231,7 +240,7 @@ async def login(
 
     request.session["user"] = SERIALIZER.dumps(str(doc.get("_id")))
 
-    if goto := request.session.get("goto"):
+    if goto := request.session.pop("goto", None):
         target = SERIALIZER.loads(goto)
     else:
         target = app.url_path_for("root")

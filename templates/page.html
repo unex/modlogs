@@ -3,6 +3,9 @@
 
 <div class="container">
     {{ content }}
+    {% if retry %}
+    <a href="{{ url_for('login') }}">Try again</a>
+    {% endif %}
 </div>
 
 {% endblock %}
