@@ -90,6 +90,13 @@ def test_whitelisted_user(db, login):
 # Pages
 
 
+def test_missing_and_forbidden_logs_look_the_same(client, login):
+    login(MODERATOR)
+    missing, forbidden = client.get("/logs/nope"), client.get("/logs/log2")
+    assert missing.status_code == forbidden.status_code == 404
+    assert missing.text == forbidden.text
+
+
 def test_guild_missing_from_cache(client, db, login):
     login(MODERATOR)
     db.cache.docs = []

@@ -261,15 +261,16 @@ async def logout(request: Request):
 
 @app.get("/logs/{key}")
 async def log_page(request: Request, key: str, user=Depends(auth)):
-    cached = await get_cached_guilds(user.guilds)
-    doc = await logs.find_one({"key": key})
-    entry = LogEntry(**{**doc, "guild": cached.get(int(doc["guild_id"]))})
+    # Same response for missing and forbidden logs, to not reveal which keys exist
+    doc = await logs.find_one(
+        {"key": key, "guild_id": {"$in": list(map(str, user.guilds))}}
+    )
+    if not doc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Log not found")
 
-    if entry.guild_id not in user.guilds:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=f"You do not have access to modlogs for this guild",
-        )
+    guild_id = int(doc["guild_id"])
+    cached = await get_cached_guilds([guild_id])
+    entry = LogEntry(**{**doc, "guild": cached.get(guild_id)})
 
     return templates.TemplateResponse(
         request, "log.html", {"user": user, "entry": entry}
