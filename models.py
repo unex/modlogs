@@ -125,7 +125,7 @@ class Config(BaseModel):
         levels = self.level_permissions or {}
         allowed = set(self.oauth_whitelist or [])
 
-        for level in ("OWNER", "MODERATOR"):
+        for level in ("OWNER", "ADMINISTRATOR", "MODERATOR"):
             allowed.update(map(int, levels.get(level) or []))
 
         return allowed

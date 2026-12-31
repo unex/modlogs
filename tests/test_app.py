@@ -8,6 +8,7 @@ from conftest import Discord, make_guild, make_log
 
 import app as app_module
 
+ADMINISTRATOR = 8
 MODERATOR = Discord({1: (0, ["50"])})
 
 
@@ -80,6 +81,12 @@ def test_headers(client):
 def granted(db, login, discord):
     login(discord)
     return db.users.docs[0]["guilds"] if db.users.docs else []
+
+
+@pytest.mark.parametrize("level", ["OWNER", "ADMINISTRATOR", "MODERATOR"])
+def test_permission_levels(db, login, level):
+    db.config.docs = [{"bot_id": 9, "level_permissions": {level: ["50"]}}]
+    assert granted(db, login, MODERATOR) == [1]
 
 
 def test_whitelisted_user(db, login):
