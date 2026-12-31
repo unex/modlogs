@@ -11,7 +11,7 @@
                         <th>Recipient</th>
                         <th>Guild</th>
                         <th>Created at</th>
-                        <th>Closed</th>
+                        <th>Status</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -21,7 +21,7 @@
                         <td><img class="rounded-circle mr-2" src="{{ entry.recipient.avatar_url }}?size=22">{{ entry.recipient.fullname }}</td>
                         <td>{% if entry.guild and entry.guild.icon_url %}<img class="rounded-circle mr-2" src="{{ entry.guild.icon_url }}?size=22">{% endif %}{{ entry.guild.name if entry.guild else "Unknown guild" }}</td>
                         <td>{{ entry.created_at.strftime('%Y/%m/%d %H:%M') }}</td>
-                        <td>{{ entry.closed }}</td>
+                        <td>{% if entry.closed %}<span class="badge badge-secondary">Closed</span>{% else %}<span class="badge badge-success">Open</span>{% endif %}</td>
                     </tr>
                     {% endfor %}
                 </tbody>

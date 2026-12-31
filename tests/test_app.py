@@ -214,3 +214,12 @@ def test_open_log_without_closer(client, db, login):
     login(MODERATOR)
     assert client.get("/").status_code == 200
     assert client.get("/logs/log1").status_code == 200
+
+
+def test_home_shows_open_and_closed_logs(client, db, login):
+    db.logs.docs = [make_log("log1", 1, open=True, closed_at=None, closer=None)]
+    login(MODERATOR)
+    assert ">Open<" in client.get("/").text
+
+    db.logs.docs = [make_log("log1", 1)]
+    assert ">Closed<" in client.get("/").text
