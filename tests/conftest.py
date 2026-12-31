@@ -1,4 +1,5 @@
 import os
+import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -23,6 +24,39 @@ from fastapi.testclient import TestClient
 import app as app_module
 
 
+def matches(doc, query):
+    """The Mongo query operators that the app uses."""
+
+    def compare(value, op, arg):
+        if op == "$in":
+            return value in arg
+        if op == "$regex":
+            return re.search(arg, value, re.IGNORECASE)
+        if op == "$options":
+            return arg == "i"
+        # Mongo never matches a range of a different type
+        if isinstance(value, datetime) and isinstance(arg, datetime):
+            value, arg = value.replace(tzinfo=None), arg.replace(tzinfo=None)
+        elif type(value) is not type(arg):
+            return False
+        return value >= arg if op == "$gte" else value < arg
+
+    for key, condition in query.items():
+        if key == "$or":
+            if not any(matches(doc, q) for q in condition):
+                return False
+            continue
+        value = doc
+        for part in key.split("."):
+            value = value.get(part) if value else None
+        if isinstance(condition, dict):
+            if not all(compare(value, op, arg) for op, arg in condition.items()):
+                return False
+        elif value != condition:
+            return False
+    return True
+
+
 class Cursor:
     def __init__(self, docs):
         self.docs = docs
@@ -30,6 +64,14 @@ class Cursor:
     def sort(self, keys):
         for key, direction in reversed(keys):
             self.docs = sorted(self.docs, key=lambda d: d[key], reverse=direction < 0)
+        return self
+
+    def skip(self, count):
+        self.docs = self.docs[count:]
+        return self
+
+    def limit(self, count):
+        self.docs = self.docs[:count]
         return self
 
     async def to_list(self, length):
@@ -47,20 +89,17 @@ class Collection:
         self.docs = list(docs)
 
     def find(self, query=None, projection=None):
-        def matches(doc):
-            return all(
-                doc.get(k) in v["$in"] if isinstance(v, dict) else doc.get(k) == v
-                for k, v in (query or {}).items()
-            )
-
         hidden = {k for k, v in (projection or {}).items() if not v}
         return Cursor(
             [
                 {k: v for k, v in doc.items() if k not in hidden}
                 for doc in self.docs
-                if matches(doc)
+                if matches(doc, query or {})
             ]
         )
+
+    async def count_documents(self, query):
+        return len(self.find(query).docs)
 
     async def find_one(self, query):
         return next(iter(self.find(query).docs), None)
@@ -123,6 +162,7 @@ PERSON = {
 def make_log(key, guild_id, content="hello", **extra):
     now = datetime(2024, 1, 1)
     return {
+        "_id": key,
         "key": key,
         "open": False,
         "created_at": now,

@@ -1,11 +1,13 @@
 import os
+import re
 import traceback
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from secrets import compare_digest, token_urlsafe
-from urllib.parse import urljoin
+from typing import Annotated, Optional
+from urllib.parse import urlencode, urljoin
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request, Depends, HTTPException, status
+from fastapi import FastAPI, Request, Depends, HTTPException, Query, status
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from fastapi.responses import RedirectResponse
@@ -34,6 +36,9 @@ SERIALIZER = URLSafeSerializer(SECRET_KEY)
 # How long guild access is trusted before it is checked with discord again
 ACCESS_TTL = timedelta(hours=24)
 
+# Logs on one page of the home page
+PAGE_SIZE = 50
+
 # Discord permission bits
 ADMINISTRATOR = 1 << 3
 MANAGE_GUILD = 1 << 5
@@ -52,7 +57,7 @@ CONTENT_SECURITY_POLICY = "; ".join(
         "font-src https://fonts.gstatic.com",
         "img-src 'self' data: https://cdn.discordapp.com https://media.discordapp.net",
         "base-uri 'none'",
-        "form-action 'none'",
+        "form-action 'self'",
         "frame-ancestors 'none'",
     ]
 )
@@ -128,7 +133,14 @@ def access_is_fresh(user: dict) -> bool:
 
 @app.exception_handler(RequiresAuth)
 async def no_user_exception_handler(request: Request, exc: Exception):
-    request.session["goto"] = SERIALIZER.dumps(request.scope["path"])
+    goto = request.scope["path"]
+    query = request.scope["query_string"].decode("latin-1")
+
+    # Keep the filters, but never outgrow the size limit of a cookie
+    if query and len(query) < 1000:
+        goto = f"{goto}?{query}"
+
+    request.session["goto"] = SERIALIZER.dumps(goto)
     return RedirectResponse(request.url_for("login"))
 
 
@@ -139,19 +151,131 @@ async def get_cached_guilds(guild_ids) -> dict:
     }
 
 
-@app.get("/")
-async def root(request: Request, user=Depends(auth)):
-    cached = await get_cached_guilds(user.guilds)
-    doc = (
-        await logs.find(
-            {"guild_id": {"$in": list(map(str, user.guilds))}}, {"messages": 0}
+def user_filter(text: str) -> dict:
+    """Match a recipient by Discord ID, or by part of the name."""
+    if re.fullmatch(r"[0-9]{17,20}", text):
+        # Modmail stores IDs as strings, but accept numbers too
+        ids = [text]
+        if int(text) < 2**63:
+            ids.append(int(text))
+        return {"recipient.id": {"$in": ids}}
+
+    query = {}
+    # Old usernames are shown as name#1234
+    if old_name := re.fullmatch(r"(.+)#([0-9]{4})", text):
+        text = old_name[1]
+        query["recipient.discriminator"] = old_name[2]
+
+    return {**query, "recipient.name": {"$regex": re.escape(text), "$options": "i"}}
+
+
+def date_filter(start: Optional[date], end: Optional[date]) -> dict:
+    """Match logs created from start to end, both included, in UTC."""
+    days = {}
+    if start:
+        days["$gte"] = start
+    if end:
+        days["$lt"] = end + timedelta(days=1)
+
+    # Modmail stores created_at as an ISO string, which sorts like a date. Mongo
+    # only compares values of the same type, so real dates need their own range.
+    return {
+        "$or": [
+            {"created_at": {op: day.isoformat() for op, day in days.items()}},
+            {
+                "created_at": {
+                    op: datetime.combine(day, time(), timezone.utc)
+                    for op, day in days.items()
+                }
+            },
+        ]
+    }
+
+
+def parse_date(text: str) -> Optional[date]:
+    # Forms send empty fields as empty strings
+    if not text:
+        return None
+
+    try:
+        parsed = date.fromisoformat(text)
+        parsed + timedelta(days=1)
+        return parsed
+    except (ValueError, OverflowError):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid date"
         )
-        .sort([("created_at", -1)])
-        .to_list(100)
+
+
+@app.get("/")
+async def root(
+    request: Request,
+    guild: str = "",
+    recipient: Annotated[str, Query(alias="user", max_length=100)] = "",
+    start: Annotated[str, Query(alias="from")] = "",
+    end: Annotated[str, Query(alias="to")] = "",
+    sort: str = "newest",
+    page: int = 1,
+    user=Depends(auth),
+):
+    recipient = recipient.replace("\0", "").strip()
+    start_date, end_date = parse_date(start), parse_date(end)
+    sort = "oldest" if sort == "oldest" else "newest"
+
+    # Only ever search in guilds the user has access to
+    guild_ids = [str(g) for g in user.guilds if not guild or str(g) == guild]
+    query = {"guild_id": {"$in": guild_ids}}
+    if recipient:
+        query.update(user_filter(recipient))
+    if start_date or end_date:
+        query.update(date_filter(start_date, end_date))
+
+    total = await logs.count_documents(query)
+    pages = max(1, -(-total // PAGE_SIZE))
+    page = min(max(page, 1), pages)
+    first = (page - 1) * PAGE_SIZE
+    direction = 1 if sort == "oldest" else -1
+
+    doc = (
+        await logs.find(query, {"messages": 0})
+        # The ID keeps the order stable between pages
+        .sort([("created_at", direction), ("_id", direction)])
+        .skip(first)
+        .limit(PAGE_SIZE)
+        .to_list(PAGE_SIZE)
     )
+
+    cached = await get_cached_guilds(user.guilds)
     entries = [LogEntry(**{**x, "guild": cached.get(int(x["guild_id"]))}) for x in doc]
+    guilds = [
+        (str(g), cached[g].name if g in cached else f"Unknown guild ({g})")
+        for g in user.guilds
+    ]
+
+    filters = {"guild": guild, "user": recipient, "from": start, "to": end}
+    params = {**filters, "sort": sort if sort != "newest" else ""}
+
+    def link(**changes) -> str:
+        """URL of this page with the current filters and some changes."""
+        merged = {k: v for k, v in {**params, **changes}.items() if v}
+        return f"{request.url_for('root').path}?{urlencode(merged)}"
+
     return templates.TemplateResponse(
-        request, "home.html", {"user": user, "entries": entries}
+        request,
+        "home.html",
+        {
+            "user": user,
+            "entries": entries,
+            "guilds": sorted(guilds, key=lambda g: g[1].lower()),
+            "filters": filters,
+            "filtered": any(filters.values()),
+            "sort": sort,
+            "link": link,
+            "page": page,
+            "pages": pages,
+            "first": first,
+            "total": total,
+        },
     )
 
 
