@@ -122,7 +122,9 @@ async def get_cached_guilds(guild_ids) -> dict:
 async def root(request: Request, user=Depends(auth)):
     cached = await get_cached_guilds(user.guilds)
     doc = (
-        await logs.find({"guild_id": {"$in": list(map(str, user.guilds))}})
+        await logs.find(
+            {"guild_id": {"$in": list(map(str, user.guilds))}}, {"messages": 0}
+        )
         .sort([("created_at", -1)])
         .to_list(100)
     )
