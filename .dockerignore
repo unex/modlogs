@@ -1,0 +1,12 @@
+.env
+.git
+.github
+.venv
+.vscode
+.dockerignore
+.gitignore
+Dockerfile
+rebase.sh
+tests
+**/__pycache__
+**/.pytest_cache
