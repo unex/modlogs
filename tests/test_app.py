@@ -1,8 +1,20 @@
+import os
 import re
+import subprocess
+import sys
 
 from conftest import Discord, make_log
 
 MODERATOR = Discord({1: (0, ["50"])})
+
+
+def test_secret_key_is_required():
+    env = {k: v for k, v in os.environ.items() if k != "SECRET_KEY"}
+    result = subprocess.run(
+        [sys.executable, "-c", "import app"], env=env, capture_output=True, text=True
+    )
+    assert result.returncode != 0
+    assert "SECRET_KEY" in result.stderr
 
 
 # Login

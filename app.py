@@ -27,7 +27,7 @@ DISCORD_CLIENT_ID = os.environ.get("DISCORD_CLIENT_ID")
 DISCORD_CLIENT_SECRET = os.environ.get("DISCORD_CLIENT_SECRET")
 
 LOG_URL = os.environ.get("LOG_URL")
-SECRET_KEY = os.environ.get("SECRET_KEY", "this_should_be_configured")
+SECRET_KEY = os.environ["SECRET_KEY"]
 SERIALIZER = URLSafeSerializer(SECRET_KEY)
 
 # The script URLs must match templates/base.html
