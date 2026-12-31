@@ -35,6 +35,7 @@ def test_login_returns_to_requested_page(client, login):
 
 def test_headers(client):
     response = client.get("/logs/log1")
+    assert "secure" in response.headers["set-cookie"].lower()
     csp = response.headers["content-security-policy"]
     assert "unsafe" not in csp
 

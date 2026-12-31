@@ -26,7 +26,7 @@ CONNECTION_URI = os.environ.get("CONNECTION_URI")
 DISCORD_CLIENT_ID = os.environ.get("DISCORD_CLIENT_ID")
 DISCORD_CLIENT_SECRET = os.environ.get("DISCORD_CLIENT_SECRET")
 
-LOG_URL = os.environ.get("LOG_URL")
+LOG_URL = os.environ.get("LOG_URL", "")
 SECRET_KEY = os.environ["SECRET_KEY"]
 SERIALIZER = URLSafeSerializer(SECRET_KEY)
 
@@ -68,7 +68,11 @@ app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
 app.mount("/static", StaticFiles(directory="static"), name="static")
 templates = Jinja2Templates(directory="templates")
 
-app.add_middleware(SessionMiddleware, secret_key=SECRET_KEY)
+app.add_middleware(
+    SessionMiddleware,
+    secret_key=SECRET_KEY,
+    https_only=LOG_URL.startswith("https://"),
+)
 
 
 @app.middleware("http")
