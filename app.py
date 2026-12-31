@@ -30,6 +30,10 @@ LOG_URL = os.environ.get("LOG_URL", "")
 SECRET_KEY = os.environ["SECRET_KEY"]
 SERIALIZER = URLSafeSerializer(SECRET_KEY)
 
+# Discord permission bits
+ADMINISTRATOR = 1 << 3
+MANAGE_GUILD = 1 << 5
+
 # The script URLs must match templates/base.html
 CONTENT_SECURITY_POLICY = "; ".join(
     [
@@ -134,50 +138,44 @@ async def root(request: Request, user=Depends(auth)):
     )
 
 
-async def get_authorized_guilds(discord):
-    guilds = [ Guild.model_validate(obj) for obj in await discord.request("GET", "users/@me/guilds") ]
+async def get_authorized_guilds(discord: DiscordClient):
+    guilds = [Guild.model_validate(obj) for obj in await discord.request("GET", "users/@me/guilds")]
     cached = await get_cached_guilds(g.id for g in guilds)
 
     if not cached:
         return
 
-    member_data = [ await discord.request("GET", f"users/@me/guilds/{g_id}/member") for g_id in cached ]
-    member = [ GuildMember.model_validate(m) for m in member_data if not m.get("message") ]
-    configs = [ Config(**doc) async for doc in config.find() ]
+    member_data = [await discord.request("GET", f"users/@me/guilds/{g_id}/member") for g_id in cached]
+    member = [GuildMember.model_validate(m) for m in member_data if not m.get("message")]
 
     if not member:
         return
 
     user = member[0].user
 
-    user_check = set()
+    # Role and user IDs are unique across discord, so they can be pooled
+    user_ids = {user.id}
     for m in member:
-        user_check.update(m.roles)
+        user_ids.update(m.roles)
 
-    user_check.add(user.id)
+    configs = [Config(**doc) async for doc in config.find()]
+    known_bots = {c.bot_id for c in configs}
+    # Set by the owner of the bot: valid in every guild the bot shares with the user
+    allowed_bots = {c.bot_id for c in configs if user_ids & c.allowed_ids}
 
-    allowed_bots = set()
-
+    allowed_guilds = []
     for g in guilds:
-        if g.id not in cached.keys():
+        if g.id not in cached:
             continue
 
-        for c in configs:
-            if not c.bot_id in cached[g.id].bot_ids:
-                continue
-
-            if user_check & c.allowed_ids or g.permissions & 32: # manage guild
-                allowed_bots.add(c.bot_id)
-
-    allowed_guilds = set()
-
-    for _,g in cached.items():
-        if allowed_bots & set(g.bot_ids):
-            allowed_guilds.add(g.id)
+        bots = known_bots & set(cached[g.id].bot_ids)
+        # Discord permissions are only valid in the guild they come from
+        if bots & allowed_bots or (bots and g.permissions & (ADMINISTRATOR | MANAGE_GUILD)):
+            allowed_guilds.append(g.id)
 
     doc = await users.find_one_and_update(
         {"id": user.id},
-        {"$set": {**user.model_dump(), **{"guilds": list(allowed_guilds)}}},
+        {"$set": {**user.model_dump(), "guilds": allowed_guilds}},
         upsert=True,
         return_document=ReturnDocument.AFTER,
     )

@@ -8,6 +8,7 @@ from conftest import Discord, make_guild, make_log
 
 import app as app_module
 
+MANAGE_GUILD = 32
 ADMINISTRATOR = 8
 MODERATOR = Discord({1: (0, ["50"])})
 
@@ -81,6 +82,23 @@ def test_headers(client):
 def granted(db, login, discord):
     login(discord)
     return db.users.docs[0]["guilds"] if db.users.docs else []
+
+
+@pytest.mark.parametrize("permission", [MANAGE_GUILD, ADMINISTRATOR])
+def test_guild_permission_only_counts_in_its_own_guild(client, db, login, permission):
+    assert granted(db, login, Discord({1: (0, []), 2: (permission, [])})) == [2]
+    assert client.get("/logs/log2").status_code == 200
+    assert client.get("/logs/log1").status_code == 404
+
+
+def test_configured_role_counts_in_all_guilds_of_the_bot(db, login):
+    assert granted(db, login, Discord({1: (0, []), 2: (0, ["50"])})) == [1, 2]
+
+
+def test_role_does_not_count_for_other_bots(db, login):
+    db.cache.docs[0]["bot_ids"] = [10]
+    db.config.docs.append({"bot_id": 10})
+    assert granted(db, login, Discord({1: (0, []), 2: (0, ["50"])})) == [2]
 
 
 @pytest.mark.parametrize("level", ["OWNER", "ADMINISTRATOR", "MODERATOR"])
