@@ -31,3 +31,18 @@ footer a, footer a:hover {
     height: 36px;
     fill: currentColor;
 }
+
+
+.spoiler {
+    color: black;
+    background: black;
+}
+
+.spoiler:hover {
+    color: inherit;
+}
+
+blockquote {
+    padding-left: 12px;
+    border-left: 4px solid #6c757d;
+}

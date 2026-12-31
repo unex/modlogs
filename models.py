@@ -2,7 +2,8 @@ from typing import Any, List, Dict, Optional
 from datetime import datetime
 
 from pydantic import BaseModel
-from discord_markdown.discord_markdown import convert_to_html
+
+from rendering import render_markdown
 
 
 class LogUser(BaseModel):
@@ -43,7 +44,7 @@ class LogEntry(BaseModel):
 
     @property
     def close_message_html(self) -> str:
-        return convert_to_html(self.close_message)
+        return render_markdown(self.close_message)
 
 
 class Attachment(BaseModel):
@@ -64,7 +65,7 @@ class Message(BaseModel):
 
     @property
     def content_html(self) -> str:
-        return convert_to_html(self.content)
+        return render_markdown(self.content)
 
 
 # Discord

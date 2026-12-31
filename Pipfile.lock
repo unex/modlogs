@@ -1,7 +1,7 @@
 {
     "_meta": {
         "hash": {
-            "sha256": "63b69a5e8c3b469bc676a6b0d72cd5c88af117fb085d7afa38f62e10b4251df3"
+            "sha256": "c8f7a7aa79e7713be8d1ca6a76174e3875ccf118cbd1f5cc83b399cc978a7f82"
         },
         "pipfile-spec": 6,
         "requires": {
@@ -73,15 +73,6 @@
             ],
             "markers": "python_version >= '3.10'",
             "version": "==8.5.1"
-        },
-        "discord-markdown": {
-            "hashes": [
-                "sha256:94dce3ee4f0f6e889dae26fe8505f9d9ae14872957931da58c368553670f5243",
-                "sha256:ce317edf99606e5fe8137c554754f6eb9942caa8526415e5e89bb5afd3292c37"
-            ],
-            "index": "pypi",
-            "markers": "python_version >= '3.6' and python_version < '4.0'",
-            "version": "==0.4.0"
         },
         "dnspython": {
             "hashes": [
@@ -158,6 +149,15 @@
             "index": "pypi",
             "markers": "python_version >= '3.7'",
             "version": "==3.1.6"
+        },
+        "markdown-it-py": {
+            "hashes": [
+                "sha256:54aabf22be5c222fb6267aa11bed4c616658c7cee1ba0dc9bd87a1e3258395ad",
+                "sha256:fd3818d620986c906b06e15cd8d2013a55fe58c948ce1fe6f2ebf926145a0503"
+            ],
+            "index": "pypi",
+            "markers": "python_version >= '3.10'",
+            "version": "==4.4.0"
         },
         "markupsafe": {
             "hashes": [
@@ -315,6 +315,14 @@
             ],
             "markers": "python_version >= '3.9'",
             "version": "==3.0.4"
+        },
+        "mdurl": {
+            "hashes": [
+                "sha256:84008a41e51615a49fc9966191ff91509e3c40b939176e643fd50a5c2196b8f8",
+                "sha256:bb413d29f5eea38f31dd4754dd7377d4465116fb207585f97bf925588687c1ba"
+            ],
+            "markers": "python_version >= '3.7'",
+            "version": "==0.1.2"
         },
         "motor": {
             "hashes": [
