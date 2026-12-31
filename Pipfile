@@ -10,16 +10,17 @@ uvicorn = "*"
 aiofiles = "*"
 jinja2 = "*"
 discord-markdown = "*"
-aiohttp = "*"
 aioauth-client = "*"
 itsdangerous = "*"
 gunicorn = "*"
+uvicorn-worker = "*"
 
 [dev-packages]
+pytest = "*"
 
 [requires]
 python_version = "3.11"
 
 [scripts]
 dev = "uvicorn app:app --reload"
-prod = "gunicorn -b 0.0.0.0:8000 -w 4 -k uvicorn.workers.UvicornH11Worker app:app"
+prod = "gunicorn -b 0.0.0.0:8000 -w 4 -k uvicorn_worker.UvicornH11Worker app:app"

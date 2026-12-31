@@ -69,7 +69,7 @@ async def auth(request: Request):
     if "goto" in request.session:
         del request.session["goto"]
     if "user" in request.session:
-        if user := await db.users.find_one(
+        if user := await users.find_one(
             {"_id": ObjectId(SERIALIZER.loads(request.session["user"]))}
         ):
             return User.model_validate(user)
@@ -93,7 +93,7 @@ async def root(request: Request, user=Depends(auth)):
     )
     entries = [LogEntry(**{**x, "guild": cached[int(x["guild_id"])]}) for x in doc]
     return templates.TemplateResponse(
-        "home.html", {"request": request, "user": user, "entries": entries}
+        request, "home.html", {"user": user, "entries": entries}
     )
 
 
@@ -215,7 +215,7 @@ async def login(
 async def logout(request: Request):
     request.session.clear()
     return templates.TemplateResponse(
-        "page.html", {"request": request, "content": "goodbye"}
+        request, "page.html", {"content": "goodbye"}
     )
 
 
@@ -232,5 +232,5 @@ async def log_page(request: Request, key: str, user=Depends(auth)):
         )
 
     return templates.TemplateResponse(
-        "log.html", {"request": request, "user": user, "entry": entry}
+        request, "log.html", {"user": user, "entry": entry}
     )
