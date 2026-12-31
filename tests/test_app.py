@@ -2,6 +2,7 @@ import os
 import re
 import subprocess
 import sys
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from conftest import Discord, make_guild, make_log
@@ -110,6 +111,55 @@ def test_permission_levels(db, login, level):
 def test_whitelisted_user(db, login):
     db.config.docs = [{"bot_id": 9, "oauth_whitelist": [77]}]
     assert granted(db, login, Discord({1: (0, [])})) == [1]
+
+
+@pytest.mark.parametrize(
+    "config",
+    [{}, {"level_permissions": None, "oauth_whitelist": None}, {"level_permissions": {"OWNER": None}}],
+)
+def test_incomplete_config_grants_nothing(db, login, config):
+    db.config.docs = [{"bot_id": 9, **config}]
+    assert login(Discord({1: (0, ["50"])})).status_code == 401
+    assert db.users.docs == []
+
+
+def test_access_expires(client, db, login):
+    login(MODERATOR)
+    user = db.users.docs[0]
+    # Mongo returns naive datetimes
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+
+    user["access_checked_at"] = now - timedelta(hours=23)
+    assert client.get("/logs/log1").status_code == 200
+
+    user["access_checked_at"] = now - timedelta(hours=25)
+    assert client.get("/logs/log1").status_code == 307
+
+    del user["access_checked_at"]
+    assert client.get("/logs/log1").status_code == 307
+
+
+@pytest.mark.parametrize("guilds", [{}, {1: (0, [])}, {99: (MANAGE_GUILD, [])}])
+def test_failed_login_revokes_old_access(client, db, login, guilds):
+    login(MODERATOR)
+    assert login(Discord(guilds)).status_code == 401
+    assert db.users.docs[0]["guilds"] == []
+    assert client.get("/logs/log1").status_code == 307
+
+
+@pytest.mark.parametrize("path", ["users/@me", "users/@me/guilds", "users/@me/guilds/1/member"])
+@pytest.mark.parametrize("error", [{"message": "rate limited", "retry_after": 1}, "<html>", None])
+def test_discord_errors_grant_nothing(db, login, path, error):
+    discord = Discord({1: (MANAGE_GUILD, ["50"])})
+    discord.overrides[path] = error
+    assert login(discord).status_code == 502
+    assert db.users.docs == []
+
+
+def test_left_guild_during_login(db, login):
+    discord = Discord({1: (0, ["50"]), 2: (0, ["50"])})
+    discord.overrides["users/@me/guilds/1/member"] = {"message": "Unknown Guild", "code": 10004}
+    assert login(discord).status_code == 307
 
 
 # Pages

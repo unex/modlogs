@@ -1,5 +1,6 @@
 import os
 import traceback
+from datetime import datetime, timedelta, timezone
 from secrets import compare_digest, token_urlsafe
 from urllib.parse import urljoin
 from contextlib import asynccontextmanager
@@ -30,9 +31,15 @@ LOG_URL = os.environ.get("LOG_URL", "")
 SECRET_KEY = os.environ["SECRET_KEY"]
 SERIALIZER = URLSafeSerializer(SECRET_KEY)
 
+# How long guild access is trusted before it is checked with discord again
+ACCESS_TTL = timedelta(hours=24)
+
 # Discord permission bits
 ADMINISTRATOR = 1 << 3
 MANAGE_GUILD = 1 << 5
+
+# Discord error codes: unknown guild, unknown member
+DISCORD_NOT_FOUND = (10004, 10007)
 
 # The script URLs must match templates/base.html
 CONTENT_SECURITY_POLICY = "; ".join(
@@ -101,12 +108,22 @@ async def auth(request: Request):
     request.session.pop("goto", None)
 
     if "user" in request.session:
-        if user := await users.find_one(
+        user = await users.find_one(
             {"_id": ObjectId(SERIALIZER.loads(request.session["user"]))}
-        ):
+        )
+        if user and access_is_fresh(user):
             return User.model_validate(user)
 
     raise RequiresAuth(status_code=status.HTTP_401_UNAUTHORIZED)
+
+
+def access_is_fresh(user: dict) -> bool:
+    checked_at = user.get("access_checked_at")
+    if not checked_at:
+        return False
+
+    # Mongo returns naive datetimes in UTC
+    return datetime.now(timezone.utc) - checked_at.replace(tzinfo=timezone.utc) < ACCESS_TTL
 
 
 @app.exception_handler(RequiresAuth)
@@ -138,25 +155,43 @@ async def root(request: Request, user=Depends(auth)):
     )
 
 
+async def discord_get(discord: DiscordClient, path: str, expected: type):
+    """Fetch from Discord. Returns None if the guild or membership is gone."""
+    try:
+        data = await discord.request("GET", path)
+    except Exception:
+        traceback.print_exc()
+        data = None
+
+    if isinstance(data, dict) and data.get("code") in DISCORD_NOT_FOUND:
+        return None
+
+    # Errors and rate limits are objects with a "message"
+    if not isinstance(data, expected) or (isinstance(data, dict) and "message" in data):
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Could not check your access with discord, try again later",
+        )
+
+    return data
+
+
 async def get_authorized_guilds(discord: DiscordClient):
-    guilds = [Guild.model_validate(obj) for obj in await discord.request("GET", "users/@me/guilds")]
+    user_data = await discord_get(discord, "users/@me", dict)
+    guild_data = await discord_get(discord, "users/@me/guilds", list)
+
+    if user_data is None or guild_data is None:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY)
+
+    user = DiscordUser.model_validate(user_data)
+    guilds = [Guild.model_validate(obj) for obj in guild_data]
     cached = await get_cached_guilds(g.id for g in guilds)
-
-    if not cached:
-        return
-
-    member_data = [await discord.request("GET", f"users/@me/guilds/{g_id}/member") for g_id in cached]
-    member = [GuildMember.model_validate(m) for m in member_data if not m.get("message")]
-
-    if not member:
-        return
-
-    user = member[0].user
 
     # Role and user IDs are unique across discord, so they can be pooled
     user_ids = {user.id}
-    for m in member:
-        user_ids.update(m.roles)
+    for g_id in cached:
+        if member := await discord_get(discord, f"users/@me/guilds/{g_id}/member", dict):
+            user_ids.update(GuildMember.model_validate(member).roles)
 
     configs = [Config(**doc) async for doc in config.find()]
     known_bots = {c.bot_id for c in configs}
@@ -173,14 +208,21 @@ async def get_authorized_guilds(discord: DiscordClient):
         if bots & allowed_bots or (bots and g.permissions & (ADMINISTRATOR | MANAGE_GUILD)):
             allowed_guilds.append(g.id)
 
+    # Save an empty list too, that revokes the access of existing sessions
     doc = await users.find_one_and_update(
         {"id": user.id},
-        {"$set": {**user.model_dump(), "guilds": allowed_guilds}},
-        upsert=True,
+        {
+            "$set": {
+                **user.model_dump(),
+                "guilds": allowed_guilds,
+                "access_checked_at": datetime.now(timezone.utc),
+            }
+        },
+        upsert=bool(allowed_guilds),
         return_document=ReturnDocument.AFTER,
     )
 
-    return doc
+    return doc if allowed_guilds else None
 
 
 def login_failed(request: Request, message: str, status_code: int):
@@ -207,6 +249,8 @@ async def login(
             scope="identify guilds guilds.members.read",
             redirect_uri=urljoin(LOG_URL, request.scope["path"]),
             state=state,
+            # Skip the consent screen for users who already approved the app
+            prompt="none",
         )
         request.session["oauth2_state"] = state
         return RedirectResponse(auth_url)
@@ -236,9 +280,10 @@ async def login(
     doc = await get_authorized_guilds(discord)
 
     if not doc:
+        request.session.pop("user", None)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=f"You do not have access to modlogs in any guilds",
+            detail="You do not have access to modlogs in any guilds",
         )
 
     request.session["user"] = SERIALIZER.dumps(str(doc.get("_id")))
