@@ -197,6 +197,18 @@ def test_messages_are_escaped(client, db, login):
     assert page.count("&lt;img src=x") == 2
 
 
+def test_attachment_url_is_unchanged(client, db, login):
+    log = make_log("log1", 1)
+    url = "https://cdn.discordapp.com/attachments/1/2/a.png?ex=1&is=2&hm=abc"
+    log["messages"][0]["attachments"] = [
+        {"id": 1, "filename": "a.png", "is_image": True, "size": 1, "url": url}
+    ]
+    db.logs.docs = [log]
+    login(MODERATOR)
+    page = client.get("/logs/log1").text
+    assert page.count(url.replace("&", "&amp;") + '"') == 2
+
+
 def test_open_log_without_closer(client, db, login):
     db.logs.docs = [make_log("log1", 1, open=True, closed_at=None, closer=None)]
     login(MODERATOR)
