@@ -1,3 +1,5 @@
+import re
+
 from conftest import Discord, make_log
 
 MODERATOR = Discord({1: (0, ["50"])})
@@ -17,6 +19,17 @@ def test_login_returns_to_requested_page(client, login):
     response = client.get("/logs/log1")
     assert response.headers["location"].endswith("/login")
     assert login(MODERATOR).headers["location"] == "/logs/log1"
+
+
+def test_headers(client):
+    response = client.get("/logs/log1")
+    csp = response.headers["content-security-policy"]
+    assert "unsafe" not in csp
+
+    page = re.sub(r"<!--.*?-->", "", client.get("/logout").text, flags=re.DOTALL)
+    scripts = re.findall(r'<script src="(https:[^"]+)"', page)
+    assert len(scripts) == 3
+    assert all(url in csp for url in scripts)
 
 
 # Pages

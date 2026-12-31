@@ -30,6 +30,21 @@ LOG_URL = os.environ.get("LOG_URL")
 SECRET_KEY = os.environ.get("SECRET_KEY", "this_should_be_configured")
 SERIALIZER = URLSafeSerializer(SECRET_KEY)
 
+# The script URLs must match templates/base.html
+CONTENT_SECURITY_POLICY = "; ".join(
+    [
+        "default-src 'none'",
+        "script-src https://code.jquery.com/jquery-3.3.1.slim.min.js"
+        " https://cdnjs.cloudflare.com/ajax/libs/popper.js/1.14.3/umd/popper.min.js"
+        " https://cdn.jsdelivr.net/npm/bootstrap@4.5.2/dist/js/bootstrap.min.js",
+        "style-src 'self' https://fonts.googleapis.com",
+        "font-src https://fonts.gstatic.com",
+        "img-src 'self' data: https://cdn.discordapp.com https://media.discordapp.net",
+        "base-uri 'none'",
+        "form-action 'none'",
+        "frame-ancestors 'none'",
+    ]
+)
 
 mongo = AsyncIOMotorClient(CONNECTION_URI)
 db = mongo.modmail_bot
@@ -48,11 +63,20 @@ async def lifespan(app: FastAPI):
     mongo.close()
 
 
-app = FastAPI(lifespan=lifespan)
+# The API docs pages need inline scripts, which the CSP blocks
+app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.mount("/static", StaticFiles(directory="static"), name="static")
 templates = Jinja2Templates(directory="templates")
 
 app.add_middleware(SessionMiddleware, secret_key=SECRET_KEY)
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["Content-Security-Policy"] = CONTENT_SECURITY_POLICY
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 def make_discord_session(access_token=None) -> DiscordClient:
